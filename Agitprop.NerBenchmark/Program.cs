@@ -4,6 +4,7 @@ using System.Text.Json;
 using Agitprop.NerBenchmark.Corpus;
 using Agitprop.NerBenchmark.Evaluation;
 using Agitprop.NerBenchmark.Fixtures;
+using Agitprop.NerBenchmark.Tokenization;
 using Agitprop.Scraper.NLPService;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -14,6 +15,8 @@ rootCommand.AddCommand(CreateEvaluateCommand());
 rootCommand.AddCommand(CreateExtractCommand());
 rootCommand.AddCommand(CreatePreannotateCommand());
 rootCommand.AddCommand(CreateAnnotateCommand());
+rootCommand.AddCommand(CreateModelInfoCommand());
+rootCommand.AddCommand(CreateTokenizeCommand());
 
 return await rootCommand.InvokeAsync(args);
 
@@ -39,6 +42,12 @@ static Command CreateEvaluateCommand()
         "--name",
         () => "baseline",
         "Report file name prefix.");
+    var windowOption = new Option<int?>(
+        "--max-tokens",
+        "NER window size in model tokens. Defaults to the recognizer's 512.");
+    var overlapOption = new Option<int?>(
+        "--overlap",
+        "NER window overlap in model tokens. Defaults to the recognizer's 64.");
 
     var command = new Command("evaluate", "Runs the recognizer over a corpus and writes P/R/F1 reports.")
     {
@@ -46,11 +55,14 @@ static Command CreateEvaluateCommand()
         outputOption,
         modelOption,
         splitOption,
-        nameOption
+        nameOption,
+        windowOption,
+        overlapOption
     };
 
     command.SetHandler(
-        async (FileInfo corpus, DirectoryInfo output, string? modelDirectory, string split, string name) =>
+        async (FileInfo corpus, DirectoryInfo output, string? modelDirectory, string split, string name,
+            int? maxTokens, int? overlap) =>
         {
             var document = CorpusFile.Load(corpus.FullName);
             var articles = document.Articles
@@ -61,15 +73,28 @@ static Command CreateEvaluateCommand()
                 throw new InvalidOperationException($"The corpus has no articles in split '{split}'.");
             }
 
-            var configuration = new ConfigurationBuilder()
-                .AddInMemoryCollection(modelDirectory is null
-                    ? new Dictionary<string, string?>()
-                    : new Dictionary<string, string?> { ["NLP:ModelDirectory"] = modelDirectory })
-                .Build();
+            var settings = new Dictionary<string, string?>();
+            if (modelDirectory is not null)
+            {
+                settings["NLP:ModelDirectory"] = modelDirectory;
+            }
+
+            if (maxTokens is not null)
+            {
+                settings["NLP:WindowTokens"] = maxTokens.Value.ToString();
+            }
+
+            if (overlap is not null)
+            {
+                settings["NLP:WindowOverlapTokens"] = overlap.Value.ToString();
+            }
+
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
 
             using var recognizer = new NamedEntityRecognizer(
                 NullLogger<NamedEntityRecognizer>.Instance, configuration);
 
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
             var evaluations = articles.Select(article =>
             {
                 var predicted = recognizer.AnalyzeSpans(article.Text)
@@ -77,10 +102,15 @@ static Command CreateEvaluateCommand()
                     .ToList();
                 return NerEvaluator.Evaluate(article, predicted);
             }).ToList();
+            stopwatch.Stop();
+            var totalMilliseconds = stopwatch.Elapsed.TotalMilliseconds;
 
             var resolvedModelDirectory = modelDirectory
                 ?? Path.Combine(AppContext.BaseDirectory, "ner-model");
             var modelPath = Path.Combine(resolvedModelDirectory, "model.onnx");
+            var windowLabel = maxTokens is null && overlap is null
+                ? "default"
+                : $"t{maxTokens?.ToString() ?? "default"}o{overlap?.ToString() ?? "default"}";
 
             var report = EvaluationReportBuilder.Build(
                 document,
@@ -89,12 +119,15 @@ static Command CreateEvaluateCommand()
                 split,
                 resolvedModelDirectory,
                 File.Exists(modelPath) ? CorpusFile.ComputeSha256(modelPath) : null,
+                recognizer.WindowTokens,
+                recognizer.WindowOverlapTokens,
+                totalMilliseconds,
                 typeof(EvaluationReportBuilder).Assembly.GetName().Version?.ToString() ?? "unknown",
                 Environment.Version.ToString(),
                 DateTimeOffset.UtcNow);
 
             Directory.CreateDirectory(output.FullName);
-            var baseName = $"ner-{name}-{split}";
+            var baseName = $"ner-{name}-{split}-{windowLabel}";
             var jsonPath = Path.Combine(output.FullName, baseName + ".json");
             var markdownPath = Path.Combine(output.FullName, baseName + ".md");
             EvaluationReportBuilder.WriteJson(report, jsonPath);
@@ -106,6 +139,9 @@ static Command CreateEvaluateCommand()
                 $"Precision: {report.Metrics.Precision:0.000}, Recall: {report.Metrics.Recall:0.000}, "
                 + $"F1: {report.Metrics.F1:0.000} (TP {report.Metrics.TruePositives}, "
                 + $"FP {report.Metrics.FalsePositives}, FN {report.Metrics.FalseNegatives})");
+            Console.WriteLine(
+                $"Window: {report.WindowTokens}/{report.WindowOverlapTokens}; "
+                + $"{report.TotalMilliseconds:0} ms total, {report.MeanArticleMilliseconds:0} ms per article");
             foreach (var warning in report.Warnings)
             {
                 Console.WriteLine($"warning: {warning}");
@@ -117,7 +153,9 @@ static Command CreateEvaluateCommand()
         outputOption,
         modelOption,
         splitOption,
-        nameOption);
+        nameOption,
+        windowOption,
+        overlapOption);
 
     return command;
 }
@@ -302,6 +340,64 @@ static Command CreateAnnotateCommand()
             $"Wrote {annotated.Count} annotated articles "
             + $"({annotated.Sum(article => article.Entities.Count)} entities) to {output.FullName}");
     }, corpusOption, markupOption, splitsOption, outputOption);
+
+    return command;
+}
+
+static Command CreateModelInfoCommand()
+{
+    var modelOption = new Option<string?>(
+        ["--model-directory", "-m"],
+        "Directory with model.onnx. Defaults to the service default.");
+
+    var command = new Command(
+        "model-info",
+        "Prints the ONNX input/output tensor shapes the model declares.")
+    {
+        modelOption
+    };
+
+    command.SetHandler((string? modelDirectory) =>
+    {
+        var directory = modelDirectory ?? Path.Combine(AppContext.BaseDirectory, "ner-model");
+        Console.WriteLine(ModelInspector.Describe(Path.Combine(directory, "model.onnx")));
+    }, modelOption);
+
+    return command;
+}
+
+static Command CreateTokenizeCommand()
+{
+    var textOption = new Option<FileInfo>(["--text", "-t"], "UTF-8 text file to tokenize.") { IsRequired = true };
+    var outputOption = new Option<FileInfo>(["--output", "-o"], "JSON file with the word and piece tokenization.") { IsRequired = true };
+    var modelOption = new Option<string?>(
+        ["--model-directory", "-m"],
+        "Directory with tokenizer.json. Defaults to the service default.");
+
+    var command = new Command(
+        "tokenize",
+        "Writes the recognizer's own word/piece tokenization for reference comparison.")
+    {
+        textOption,
+        outputOption,
+        modelOption
+    };
+
+    command.SetHandler((FileInfo text, FileInfo output, string? modelDirectory) =>
+    {
+        var directory = modelDirectory ?? Path.Combine(AppContext.BaseDirectory, "ner-model");
+        var content = File.ReadAllText(text.FullName);
+        var tokenizer = NerTokenizer.Load(Path.Combine(directory, "tokenizer.json"));
+        var words = tokenizer.Tokenize(content);
+
+        output.Directory?.Create();
+        File.WriteAllText(
+            output.FullName,
+            TokenizationDump.Serialize(
+                content, words, tokenizer.ClassificationTokenId, tokenizer.SeparatorTokenId));
+
+        Console.WriteLine($"Wrote {words.Count} words ({words.Sum(word => word.PieceIds.Length)} pieces) to {output.FullName}");
+    }, textOption, outputOption, modelOption);
 
     return command;
 }

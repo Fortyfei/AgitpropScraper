@@ -50,6 +50,16 @@ downloaded or fails checksum validation. To pre-seed the model directory
 checksum-matching files at that path before starting the consumer; the
 provisioner will detect and reuse them without downloading.
 
+Inputs are chunked into overlapping windows of 512 model tokens with a 64-token
+overlap. The model's absolute position embeddings cap the sequence at 512
+(`max_position_embeddings` in `config.json`), which the recognizer reads and
+enforces at construction; the published model card's 128-token limit is the
+finetuning length, and the measured quality difference between 128- and 512-token
+windows is not significant. `NLP:WindowTokens` and `NLP:WindowOverlapTokens` exist
+for that experiment only. The tokenizer is verified against the reference
+tokenizer that ships with the model: see
+[ner-evaluation.md](../ner-evaluation.md#tokenizer-and-window-verification).
+
 ## Validation
 
 `Agitprop.UnitTests/NamedEntityRecognizerTests.cs` tests wordpiece alignment,

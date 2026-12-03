@@ -126,6 +126,9 @@ dotnet run --project Agitprop.NerBenchmark -- evaluate \
   --name baseline
 ```
 
+`--max-tokens` and `--overlap` override the window for an experiment; the report
+records the effective window and the inference duration.
+
 The tool writes `ner-<name>-<split>.json` and `.md`. Scoring is exact
 `(start, end, type)` matching. Each non-matching span is classified once:
 
@@ -139,7 +142,71 @@ The tool writes `ner-<name>-<split>.json` and `.md`. Scoring is exact
 Groups with fewer than 20 gold spans are reported with a warning; their
 precision/recall are indicative only.
 
+## Tokenizer and window verification
+
+Measurement is only meaningful if the recognizer sees the same tokens as the model's
+reference tokenizer, so both are checked before scoring.
+
+```bash
+# Our own word/piece tokenization, and the shapes the ONNX graph declares
+dotnet run --project Agitprop.NerBenchmark -- tokenize \
+  --text Agitprop.NerBenchmark/tools/tokenizer-edge-cases.txt \
+  --output <out>/edge-dump.json --model-directory <model-dir>
+dotnet run --project Agitprop.NerBenchmark -- model-info --model-directory <model-dir>
+
+# Compare against the reference tokenizer that ships next to the model
+pip install tokenizers
+python Agitprop.NerBenchmark/tools/compare_tokenizer.py \
+  --dump <out>/edge-dump.json --tokenizer-json <model-dir>/tokenizer.json
+```
+
+`compare_tokenizer.py` reports mismatched word ids, the full-text id sequence and the
+first divergence.
+
+### Results
+
+- **Graph limit.** The ONNX inputs are dynamic (`[-1, -1]`), so the graph accepts any
+  length, but `config.json` declares `max_position_embeddings: 512` and a 600-token
+  window fails in the embedding `Add` node. 512 is therefore a hard limit and the
+  model card's 128 is the finetuning length. The recognizer now reads
+  `max_position_embeddings`, rejects a larger window at construction, and logs the
+  effective window and overlap.
+- **Parity on real text.** All 14 corpus articles (7,352 words, 352-piece edge-case
+  file) produce an identical token-id sequence to the reference tokenizer.
+- **Fixed difference.** The recognizer separated Unicode punctuation but not ASCII
+  symbols, so `id=42`, `<jel>`, `2×2=4` and `a_b` were merged into one word. A word
+  containing a symbol then became `[UNK]`, which silently removed any entity inside
+  it. ASCII punctuation and symbols are now separate tokens, while non-ASCII symbols
+  (`×`, `€`, `°`) stay inside the word, exactly as the reference does.
+- **Known residual difference.** The reference `BertNormalizer` (`clean_text: true`)
+  deletes control characters, so `alma\u00ADfa` becomes `almafa`; the recognizer treats
+  them as a boundary (`alma`, `fa`). This keeps character offsets valid for entity
+  spans. CJK text is also not space-separated. Neither occurs in the Hungarian
+  corpus, but both are reasons to re-run the comparison after a model change.
+
+### Window size
+
+The same corpus at the same model revision, varying only the window (`dev`/`test`
+F1):
+
+| Window / overlap | dev F1 | test F1 | Test inference |
+|---|---|---|---|
+| 512 / 64 (production default) | 0.800 | 0.687 | 3.1 s per article |
+| 512 / 0 | 0.816 | 0.696 | — |
+| 256 / 64 | 0.779 | 0.683 | 3.7 s per article |
+| 128 / 32 (finetuning length) | 0.779 | 0.696 | 3.9 s per article |
+| 128 / 64 | 0.792 | 0.691 | — |
+
+The spread is about 0.015 F1 and changes sign between the splits, i.e. it is noise at
+this sample size: the 128-token finetuning length gives no measurable advantage, while
+it needs 2–4× more inference calls. The 512-token default stays. `NLP:WindowTokens`
+and `NLP:WindowOverlapTokens` exist so the experiment can be repeated.
+
 ## Baseline: `ner-corpus-v1`
+
+Latency on this machine: about 2.0 s per `dev` article and 3.1 s per `test` article at
+the production 512/64 window (CPU inference, including tokenization and span
+extraction).
 
 Corpus: 14 articles, 444 annotated entities, all from offline parser fixtures.
 `dev` has 8 articles (186 entities, 8 sources), `test` has 6 articles
@@ -152,7 +219,6 @@ Model: `foltin/nerkor-hubert-hungarian-onnx` at revision
 windows with 64-token overlap.
 
 `dev` (used for authoring and later tuning):
-
 | Group | Gold | Predicted | TP | FP | FN | Precision | Recall | F1 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | all | 186 | 194 | 152 | 42 | 34 | 0.784 | 0.817 | 0.800 |

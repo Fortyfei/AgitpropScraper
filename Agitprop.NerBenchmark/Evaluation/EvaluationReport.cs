@@ -17,6 +17,10 @@ public sealed record EvaluationReport(
     string Split,
     string ModelDirectory,
     string? ModelSha256,
+    int WindowTokens,
+    int WindowOverlapTokens,
+    double TotalMilliseconds,
+    double MeanArticleMilliseconds,
     string ToolVersion,
     string RuntimeVersion,
     DateTimeOffset EvaluatedAt,
@@ -48,6 +52,9 @@ public static class EvaluationReportBuilder
         string split,
         string modelDirectory,
         string? modelSha256,
+        int windowTokens,
+        int windowOverlapTokens,
+        double totalMilliseconds,
         string toolVersion,
         string runtimeVersion,
         DateTimeOffset evaluatedAt)
@@ -90,6 +97,10 @@ public static class EvaluationReportBuilder
             split,
             modelDirectory,
             modelSha256,
+            windowTokens,
+            windowOverlapTokens,
+            totalMilliseconds,
+            evaluations.Count == 0 ? 0 : totalMilliseconds / evaluations.Count,
             toolVersion,
             runtimeVersion,
             evaluatedAt,
@@ -121,6 +132,10 @@ public static class EvaluationReportBuilder
         builder.AppendLine($"- Split: {report.Split}");
         builder.AppendLine($"- Model directory: `{report.ModelDirectory}`");
         builder.AppendLine($"- Model sha256: `{report.ModelSha256 ?? "not hashed"}`");
+        builder.AppendLine($"- Window: {report.WindowTokens} tokens, overlap {report.WindowOverlapTokens}");
+        builder.AppendLine(
+            $"- Inference: {report.TotalMilliseconds:0} ms total, "
+            + $"{report.MeanArticleMilliseconds:0} ms per article");
         builder.AppendLine($"- Tool: {report.ToolVersion}; runtime {report.RuntimeVersion}");
         builder.AppendLine($"- Run: {report.EvaluatedAt:O}");
         builder.AppendLine();
