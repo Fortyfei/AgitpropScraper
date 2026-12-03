@@ -202,6 +202,86 @@ this sample size: the 128-token finetuning length gives no measurable advantage,
 it needs 2–4× more inference calls. The 512-token default stays. `NLP:WindowTokens`
 and `NLP:WindowOverlapTokens` exist so the experiment can be repeated.
 
+## Entity resolution measurement
+
+Recognition and resolution are measured separately, because a correctly recognized name can still be
+linked to the wrong subject.
+
+### Labeling the canonical identity
+
+An annotation may carry a third markup segment:
+
+```
+[[Magyarországon|LOC|Magyarország|LOC]]   resolves to this catalog entity
+[[Balog Kevin|PER|!new]]                  no catalog entity exists; a new row is correct
+[[Tisza|MISC|!rejected]]                  no type picks a meaning; the mention must be dropped
+[[Putyin|PER]]                            unlabeled; skipped by the resolution measurement
+```
+
+`label-candidates` writes one TSV row per distinct surface and type with the resolver's current
+suggestion, which makes the review mechanical:
+
+```bash
+dotnet run --project Agitprop.NerBenchmark -- label-candidates \
+  --corpus <corpus.json> --output <corpus-dir>/resolution-candidates.tsv
+```
+
+Labeling policy:
+
+- A surface the curated catalog answers to gets that entity as the expectation, including inflections
+  and declared aliases (`Ukrajnán` → `Ukrajna`).
+- An unambiguous name with no catalog entity gets `!new`; this is what catches a false link.
+- A bare surname or generic reference whose referent depends on the sentence (`Darázs`, `Magyar`,
+  `Bizottság`, `Ügyészség`) stays unlabeled. These are cross-surface merge questions owned by the
+  entity-merge work, not resolver contract cases. The same holds for one subject spelled two ways
+  (`ELTE` / `Eötvös Loránd Tudományegyetem`, `Hortay` / `Hortay Olivér`).
+
+### Modes
+
+```bash
+# Resolver only: every labeled gold surface is resolved by its own text and type
+dotnet run --project Agitprop.NerBenchmark -- evaluate-resolution \
+  --corpus <corpus.json> --split test --mode gold --output <report-dir>
+
+# End to end: only mentions the recognizer found with the exact same boundary are resolved
+dotnet run --project Agitprop.NerBenchmark -- evaluate-resolution \
+  --corpus <corpus.json> --split test --mode end-to-end \
+  --model-directory <model-dir> --output <report-dir>
+```
+
+Outcomes: `Correct`, `WrongLink` (another existing entity), `FalseLink` (linked where a new entity was
+expected), `MissedEntity` (created where a catalog entity was expected), `MissedRejection`,
+`FalseRejection`. The report also counts type conflicts and ambiguous aliases.
+
+End-to-end deliberately matches on boundaries only, so a type error from the recognizer still reaches
+the resolver. This is how the pipeline behaves in production and it shows whether resolution absorbs
+that error.
+
+### Results (`ner-corpus-v1`)
+
+| Mode | Split | Labeled | Coverage | Accuracy | Type conflicts |
+|---|---|---:|---:|---:|---:|
+| gold | dev | 173 / 186 | 93.0% | 1.000 | 0 |
+| gold | test | 214 / 258 | 82.9% | 1.000 | 0 |
+| end-to-end | dev | 156 / 173 | 90.2% | 1.000 | — |
+| end-to-end | test | 199 / 214 | 93.0% | 1.000 | 40 |
+
+The end-to-end `test` run is the interesting one: 40 of 199 resolved mentions (20%) arrive with a type
+the catalog does not use for that subject — overwhelmingly a country typed `ORG` — and every one still
+links to the correct entity through the single-candidate cross-type fallback. So the LOC/ORG drift
+measured in the recognition baseline costs ranking precision on the type axis, but it does not yet
+cost identity: the "Magyarország" mentions become one entity regardless. That fallback is also the
+point of highest risk in the resolver, which is what the ambiguity work has to bound.
+
+### Limitations
+
+- Gold for catalog-covered surfaces is "the identity the catalog declares", so those rows verify that
+  the resolver honours its own catalog rather than an independent human judgment. Independent judgments
+  are limited to the `!new` rows. A blind second annotation is the next step.
+- The corpus contains no case where the resolver should reject, so `MissedRejection` stays zero by
+  construction; the rejection branch is covered by `EntityResolverTests` instead.
+- Unlabeled mentions are listed above; they are the merge/ambiguity gap, not resolved here.
+
 ## Baseline: `ner-corpus-v1`
 
 Latency on this machine: about 2.0 s per `dev` article and 3.1 s per `test` article at

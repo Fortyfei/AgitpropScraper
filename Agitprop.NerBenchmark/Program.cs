@@ -17,6 +17,8 @@ rootCommand.AddCommand(CreatePreannotateCommand());
 rootCommand.AddCommand(CreateAnnotateCommand());
 rootCommand.AddCommand(CreateModelInfoCommand());
 rootCommand.AddCommand(CreateTokenizeCommand());
+rootCommand.AddCommand(CreateEvaluateResolutionCommand());
+rootCommand.AddCommand(CreateLabelCandidatesCommand());
 
 return await rootCommand.InvokeAsync(args);
 
@@ -344,8 +346,191 @@ static Command CreateAnnotateCommand()
     return command;
 }
 
-static Command CreateModelInfoCommand()
+static Command CreateEvaluateResolutionCommand()
 {
+    var corpusOption = new Option<FileInfo>(["--corpus", "-c"], "Corpus JSON file.") { IsRequired = true };
+    var outputOption = new Option<DirectoryInfo>(
+        ["--output", "-o"],
+        () => new DirectoryInfo("ner-reports"),
+        "Directory for the JSON and Markdown reports.");
+    var splitOption = new Option<string>(
+        ["--split", "-s"],
+        () => "all",
+        "Article split to evaluate: dev, test, unassigned or all.");
+    splitOption.FromAmong("dev", "test", "unassigned", "all");
+    var modeOption = new Option<string>(
+        "--mode",
+        () => "gold",
+        "gold resolves the annotated surfaces; end-to-end resolves only exactly recognized spans.");
+    modeOption.FromAmong("gold", "end-to-end");
+    var modelOption = new Option<string?>(
+        ["--model-directory", "-m"],
+        "Model directory, required for end-to-end.");
+    var nameOption = new Option<string>("--name", () => "resolution", "Report file name prefix.");
+
+    var command = new Command(
+        "evaluate-resolution",
+        "Resolves labeled mentions with the production resolver and reports link accuracy.")
+    {
+        corpusOption,
+        outputOption,
+        splitOption,
+        modeOption,
+        modelOption,
+        nameOption
+    };
+
+    command.SetHandler(
+        (FileInfo corpus, DirectoryInfo output, string split, string mode, string? modelDirectory, string name) =>
+        {
+            var document = CorpusFile.Load(corpus.FullName);
+            var articles = document.Articles
+                .Where(article => split == "all" ? article.Split != "unassigned" : article.Split == split)
+                .ToList();
+            if (articles.Count == 0)
+            {
+                throw new InvalidOperationException($"The corpus has no articles in split '{split}'.");
+            }
+
+            var catalog = Agitprop.Data.EntityCatalog.All;
+            ResolutionReport report;
+            if (mode == "gold")
+            {
+                report = ResolutionEvaluator.EvaluateGold(
+                    document, articles, corpus.FullName, split, catalog);
+            }
+            else
+            {
+                var configuration = new ConfigurationBuilder()
+                    .AddInMemoryCollection(modelDirectory is null
+                        ? new Dictionary<string, string?>()
+                        : new Dictionary<string, string?> { ["NLP:ModelDirectory"] = modelDirectory })
+                    .Build();
+                using var recognizer = new NamedEntityRecognizer(
+                    NullLogger<NamedEntityRecognizer>.Instance, configuration);
+                var recognized = articles.ToDictionary(
+                    article => article.Id,
+                    article => (IReadOnlyList<NamedEntitySpan>)recognizer.AnalyzeSpans(article.Text));
+                report = ResolutionEvaluator.EvaluateEndToEnd(
+                    document, articles, recognized, corpus.FullName, split, catalog);
+            }
+
+            Directory.CreateDirectory(output.FullName);
+            var baseName = $"ner-{name}-{split}-{mode}";
+            var jsonPath = Path.Combine(output.FullName, baseName + ".json");
+            var markdownPath = Path.Combine(output.FullName, baseName + ".md");
+            ResolutionReportWriter.WriteJson(report, jsonPath);
+            ResolutionReportWriter.WriteMarkdown(report, markdownPath);
+
+            Console.WriteLine(
+                $"Mode: {report.Mode}; labeled {report.LabeledMentions}/{report.TotalMentions} mentions "
+                + $"(coverage {report.Coverage:0.0%})");
+            Console.WriteLine($"Accuracy: {report.Accuracy:0.000} ({report.Correct}/{report.LabeledMentions})");
+            foreach (var outcome in Enum.GetValues<ResolutionOutcome>()
+                .Where(outcome => outcome != ResolutionOutcome.Correct))
+            {
+                var count = report.Results.Count(result => result.Outcome == outcome);
+                if (count > 0)
+                {
+                    Console.WriteLine($"  {outcome}: {count}");
+                }
+            }
+
+            foreach (var warning in report.Warnings)
+            {
+                Console.WriteLine($"warning: {warning}");
+            }
+
+            Console.WriteLine($"Reports: {jsonPath} | {markdownPath}");
+        },
+        corpusOption,
+        outputOption,
+        splitOption,
+        modeOption,
+        modelOption,
+        nameOption);
+
+    return command;
+}
+
+static Command CreateLabelCandidatesCommand()
+{
+    var corpusOption = new Option<FileInfo>(["--corpus", "-c"], "Corpus JSON file.") { IsRequired = true };
+    var outputOption = new Option<FileInfo>(["--output", "-o"], "TSV file to write.") { IsRequired = true };
+    var splitOption = new Option<string>(
+        ["--split", "-s"],
+        () => "all",
+        "Article split: dev, test, unassigned or all.");
+    splitOption.FromAmong("dev", "test", "unassigned", "all");
+
+    var command = new Command(
+        "label-candidates",
+        "Writes one TSV row per distinct surface+type with the resolver's current suggestion.")
+    {
+        corpusOption,
+        outputOption,
+        splitOption
+    };
+
+    command.SetHandler((FileInfo corpus, FileInfo output, string split) =>
+    {
+        var document = CorpusFile.Load(corpus.FullName);
+        var articles = document.Articles
+            .Where(article => split == "all" ? article.Split != "unassigned" : article.Split == split)
+            .ToList();
+
+        var index = ResolutionEvaluator.BuildIndex(Agitprop.Data.EntityCatalog.All);
+        var rows = articles
+            .SelectMany(article => article.Entities.Select(annotation => new
+            {
+                ArticleId = article.Id,
+                Surface = article.Text[annotation.Start..annotation.End],
+                annotation.Type
+            }))
+            .GroupBy(candidate => (Surface: candidate.Surface, candidate.Type))
+            .Select(group =>
+            {
+                var first = group.First();
+                var resolution = Agitprop.Data.EntityResolver.Resolve(
+                    new Agitprop.Core.NamedEntity { Name = first.Surface, Type = first.Type }, index);
+                var suggestion = resolution.Kind switch
+                {
+                    Agitprop.Data.EntityResolutionKind.Existing =>
+                        $"{resolution.CanonicalName}|{index.GetType(resolution.EntityId!.Value)}",
+                    Agitprop.Data.EntityResolutionKind.Create => CorpusAnnotation.NewEntity,
+                    _ => CorpusAnnotation.RejectedEntity
+                };
+                return new
+                {
+                    first.Surface,
+                    first.Type,
+                    Mentions = group.Count(),
+                    Suggestion = suggestion,
+                    Flags = $"{(resolution.TypeConflict ? "type-conflict " : "")}"
+                        + $"{(resolution.AliasAmbiguous ? "ambiguous" : "")}".Trim()
+                };
+            })
+            .OrderByDescending(row => row.Mentions)
+            .ThenBy(row => row.Surface, StringComparer.Ordinal)
+            .ToList();
+
+        var builder = new System.Text.StringBuilder();
+        builder.AppendLine("surface\ttype\tmentions\tsuggestion\tflags");
+        foreach (var row in rows)
+        {
+            builder.AppendLine(
+                $"{row.Surface}\t{row.Type}\t{row.Mentions}\t{row.Suggestion}\t{row.Flags}");
+        }
+
+        output.Directory?.Create();
+        File.WriteAllText(output.FullName, builder.ToString());
+        Console.WriteLine($"Wrote {rows.Count} surface+type candidates to {output.FullName}");
+    }, corpusOption, outputOption, splitOption);
+
+    return command;
+}
+
+static Command CreateModelInfoCommand(){
     var modelOption = new Option<string?>(
         ["--model-directory", "-m"],
         "Directory with model.onnx. Defaults to the service default.");

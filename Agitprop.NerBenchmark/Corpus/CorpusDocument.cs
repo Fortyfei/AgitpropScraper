@@ -39,12 +39,20 @@ public sealed class CorpusArticle
 /// <summary>
 /// One annotated entity: character offsets into <see cref="CorpusArticle.Text"/> plus the type.
 /// Offsets are exact, so a wrong boundary is a measured error instead of a normalization artifact.
+/// <see cref="CanonicalId"/> optionally records which entity the mention really denotes: a catalog
+/// entity name, <c>!new</c> for an entity the catalog must not know, or <c>!rejected</c> for a
+/// surface the resolver must drop. Text-only annotations stay unlabeled and are skipped by the
+/// resolution measurement.
 /// </summary>
 public sealed class CorpusAnnotation
 {
+    public const string NewEntity = "!new";
+    public const string RejectedEntity = "!rejected";
+
     public int Start { get; set; }
     public int End { get; set; }
     public string Type { get; set; } = "";
+    public string? CanonicalId { get; set; }
 }
 
 public sealed class CorpusValidationException(string message) : Exception(message);
@@ -167,17 +175,34 @@ public static class CorpusFile
                 }
 
                 var body = markup[(offset + 2)..close];
-                var separator = body.LastIndexOf('|');
-                if (separator <= 0 || separator == body.Length - 1)
+                var firstSeparator = body.IndexOf('|');
+                var secondSeparator = firstSeparator < 0 ? -1 : body.IndexOf('|', firstSeparator + 1);
+                if (firstSeparator <= 0 || firstSeparator == body.Length - 1)
                 {
-                    throw new CorpusValidationException($"{id}: annotation '{body}' has no type.");
+                    throw new CorpusValidationException(
+                        $"{id}: annotation '{body}' must be [[surface|TYPE]] or [[surface|TYPE|canonical]].");
                 }
 
-                var surface = body[..separator];
-                var type = body[(separator + 1)..];
+                var surface = body[..firstSeparator];
+                var typeEnd = secondSeparator < 0 ? body.Length : secondSeparator;
+                var type = body[(firstSeparator + 1)..typeEnd];
+                // A canonical id is "Name|TYPE", so everything after the second separator is one value.
+                var canonical = secondSeparator < 0 ? null : body[(secondSeparator + 1)..];
+                if (type.Length == 0 || canonical is { Length: 0 })
+                {
+                    throw new CorpusValidationException(
+                        $"{id}: annotation '{body}' must be [[surface|TYPE]] or [[surface|TYPE|canonical]].");
+                }
+
                 var start = text.Length;
                 text.Append(surface);
-                entities.Add(new CorpusAnnotation { Start = start, End = text.Length, Type = type });
+                entities.Add(new CorpusAnnotation
+                {
+                    Start = start,
+                    End = text.Length,
+                    Type = type,
+                    CanonicalId = canonical
+                });
                 offset = close + 2;
                 continue;
             }
@@ -212,8 +237,13 @@ public static class CorpusFile
             builder.Append("[[")
                 .Append(article.Text, entity.Start, entity.End - entity.Start)
                 .Append('|')
-                .Append(entity.Type)
-                .Append("]]");
+                .Append(entity.Type);
+            if (entity.CanonicalId is not null)
+            {
+                builder.Append('|').Append(entity.CanonicalId);
+            }
+
+            builder.Append("]]");
             position = entity.End;
         }
 
@@ -246,6 +276,12 @@ public static class CorpusFile
         {
             throw new CorpusValidationException(
                 $"{label} annotation '{surface}' at {entity.Start}-{entity.End} has surrounding whitespace.");
+        }
+
+        if (entity.CanonicalId is { Length: 0 })
+        {
+            throw new CorpusValidationException(
+                $"{label} annotation '{surface}' has an empty canonical id.");
         }
     }
 }

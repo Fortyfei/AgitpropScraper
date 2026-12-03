@@ -15,6 +15,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Agitprop.Scraper.NLPService\Agitprop.Scraper.NLPService.csproj" />
+    <ProjectReference Include="..\Agitprop.Data\Agitprop.Data.csproj" />
   </ItemGroup>
 
 </Project>

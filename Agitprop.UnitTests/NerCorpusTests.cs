@@ -32,6 +32,32 @@ public class NerCorpusTests
     }
 
     [Test]
+    public void Markup_KeepsCanonicalIdentityAndRoundTrips()
+    {
+        const string markup =
+            "[[Magyarországon|LOC|Magyarország|LOC]] és [[Putyin|PER|Vlagyimir Putyin|PER]] "
+            + "meg [[Balog Kevin|PER|!new]].";
+
+        var article = CorpusFile.FromMarkup("telex-1", "telex", "dev", markup);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(article.Entities.Select(entity => entity.CanonicalId),
+                Is.EqualTo(new[] { "Magyarország|LOC", "Vlagyimir Putyin|PER", "!new" }));
+            Assert.That(CorpusFile.ToMarkup(article), Is.EqualTo(markup));
+            Assert.That(article.Text, Does.Not.Contain("|"));
+        });
+    }
+
+    [Test]
+    public void Markup_RejectsEmptyCanonicalId()
+    {
+        Assert.That(
+            () => CorpusFile.FromMarkup("a", "s", "dev", "[[Putyin|PER|]]"),
+            Throws.TypeOf<CorpusValidationException>());
+    }
+
+    [Test]
     public void FromMarkup_RejectsMissingTypeAndUnclosedSpan()
     {
         Assert.Multiple(() =>
