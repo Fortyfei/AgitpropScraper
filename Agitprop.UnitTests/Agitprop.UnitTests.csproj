@@ -30,6 +30,7 @@
     <ProjectReference Include="..\Agitprop.Scraper.Consumer\Agitprop.Scraper.Consumer.csproj" />
     <ProjectReference Include="..\Agitprop.Scraper.RssFeedReader\Agitprop.Scraper.RssFeedReader.csproj" />
     <ProjectReference Include="..\Agitprop.Scraper.NLPService\Agitprop.Scraper.NLPService.csproj" />
+    <ProjectReference Include="..\Agitprop.NerBenchmark\Agitprop.NerBenchmark.csproj" />
     <ProjectReference Include="..\Agitprop.Sinks.Newsfeed\Agitprop.Sinks.Newsfeed.csproj" />
     <ProjectReference Include="..\Agitprop.Sources\Agitprop.Sources.csproj" />
     <ProjectReference Include="..\Agitprop.Web\Agitprop.Web.csproj" />

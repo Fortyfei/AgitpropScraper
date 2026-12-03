@@ -100,6 +100,33 @@ public class NamedEntityRecognizerTests
         });
     }
 
+    [Test]
+    public async Task AnalyzeSpans_KeepsRepeatedOccurrencesBeforeDeduplication()
+    {
+        var model = new RecordingNerModel(new Dictionary<int, int>
+        {
+            [10] = 0,
+            [13] = 0
+        });
+        using var recognizer = CreateRecognizer(model);
+
+        var spans = recognizer.AnalyzeSpans("Szeged, Budapest, Szeged");
+        var deduplicated = await recognizer.AnalyzeSingleAsync("Szeged, Budapest, Szeged");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(spans.Select(span => (span.Start, span.End, span.Text, span.Type)),
+                Is.EqualTo(new[]
+                {
+                    (0, 6, "Szeged", "LOC"),
+                    (8, 16, "Budapest", "LOC"),
+                    (18, 24, "Szeged", "LOC")
+                }));
+            Assert.That(deduplicated.All.Select(entity => entity.Name),
+                Is.EqualTo(new[] { "Szeged", "Budapest" }));
+        });
+    }
+
     private static NamedEntityRecognizer CreateRecognizer(RecordingNerModel model)
     {
         var tokenizer = new NerTokenizer(

@@ -55,5 +55,10 @@ provisioner will detect and reuse them without downloading.
 `Agitprop.UnitTests/NamedEntityRecognizerTests.cs` tests wordpiece alignment,
 surface-form extraction, labels, ordering, de-duplication, and batch shape
 without loading the large model. An explicit model-backed smoke test runs the
-offline article text in `Agitprop.Sinks.Newsfeed_Test/TestData`; use this corpus
-for quality qualification against a spaCy baseline before production cutover.
+offline article text in `Agitprop.Sinks.Newsfeed_Test/TestData`.
+
+Quality is measured on an annotated corpus with `Agitprop.NerBenchmark`; see
+[ner-evaluation.md](../ner-evaluation.md) for the corpus format, annotation
+rules, authoring workflow and the current baseline. The measurement reads raw
+occurrences through the internal `AnalyzeSpans` API, so the public de-duplicated
+`NamedEntityCollection` output is unchanged.

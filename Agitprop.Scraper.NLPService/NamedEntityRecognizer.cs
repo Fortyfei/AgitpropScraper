@@ -88,16 +88,8 @@ public sealed class NamedEntityRecognizer : INamedEntityRecognizer, IDisposable
 
         try
         {
-            var words = _tokenizer.Tokenize(corpus);
-            if (words.Count == 0)
-            {
-                activity?.SetTag("entities.count", 0);
-                activity?.SetStatus(ActivityStatusCode.Ok);
-                return new NamedEntityCollection();
-            }
-
-            var predictions = PredictWordLabels(words);
-            var entities = GetNamedEntities(corpus, words, predictions);
+            var spans = AnalyzeCore(corpus);
+            var entities = Deduplicate(spans);
 
             _logger.LogDebug(
                 "Analyzed text (characters={CharacterCount}, entities={EntityCount})",
@@ -113,6 +105,57 @@ public sealed class NamedEntityRecognizer : INamedEntityRecognizer, IDisposable
             activity?.SetStatus(ActivityStatusCode.Error, ex.GetType().Name);
             throw;
         }
+    }
+
+    /// <summary>
+    /// Raw occurrences before de-duplication, for quality measurement only.
+    /// </summary>
+    internal IReadOnlyList<NamedEntitySpan> AnalyzeSpans(string corpus)
+    {
+        ArgumentNullException.ThrowIfNull(corpus);
+        using var activity = ActivitySource.StartActivity("AnalyzeCorpusSpans", ActivityKind.Internal);
+        activity?.SetTag("corpus.length", corpus.Length);
+
+        try
+        {
+            var spans = AnalyzeCore(corpus);
+            activity?.SetTag("spans.count", spans.Count);
+            activity?.SetStatus(ActivityStatusCode.Ok);
+            return spans;
+        }
+        catch (Exception ex)
+        {
+            activity?.SetStatus(ActivityStatusCode.Error, ex.GetType().Name);
+            throw;
+        }
+    }
+
+    private List<NamedEntitySpan> AnalyzeCore(string corpus)
+    {
+        var words = _tokenizer.Tokenize(corpus);
+        if (words.Count == 0)
+        {
+            return [];
+        }
+
+        var predictions = PredictWordLabels(words);
+        return GetEntitySpans(corpus, words, predictions);
+    }
+
+    private static List<NamedEntity> Deduplicate(IReadOnlyList<NamedEntitySpan> spans)
+    {
+        var entities = new List<NamedEntity>();
+        var seen = new HashSet<NamedEntity>();
+        foreach (var span in spans)
+        {
+            var entity = new NamedEntity { Name = span.Text, Type = span.Type };
+            if (seen.Add(entity))
+            {
+                entities.Add(entity);
+            }
+        }
+
+        return entities;
     }
 
     private int[] PredictWordLabels(IReadOnlyList<TokenizedWord> words)
@@ -227,13 +270,12 @@ public sealed class NamedEntityRecognizer : INamedEntityRecognizer, IDisposable
         return bestLabelId;
     }
 
-    private List<NamedEntity> GetNamedEntities(
+    private List<NamedEntitySpan> GetEntitySpans(
         string corpus,
         IReadOnlyList<TokenizedWord> words,
         IReadOnlyList<int> predictions)
     {
-        var entities = new List<NamedEntity>();
-        var seen = new HashSet<NamedEntity>();
+        var spans = new List<NamedEntitySpan>();
         string? currentType = null;
         var entityStart = 0;
         var entityEnd = 0;
@@ -245,13 +287,8 @@ public sealed class NamedEntityRecognizer : INamedEntityRecognizer, IDisposable
                 return;
             }
 
-            var name = corpus[entityStart..entityEnd];
-            var entity = new NamedEntity { Name = name, Type = currentType };
-            if (seen.Add(entity))
-            {
-                entities.Add(entity);
-            }
-
+            spans.Add(new NamedEntitySpan(
+                entityStart, entityEnd, corpus[entityStart..entityEnd], currentType));
             currentType = null;
         }
 
@@ -291,7 +328,7 @@ public sealed class NamedEntityRecognizer : INamedEntityRecognizer, IDisposable
         }
 
         CompleteEntity();
-        return entities;
+        return spans;
     }
 
     private static IReadOnlyList<string> LoadLabels(string path)
