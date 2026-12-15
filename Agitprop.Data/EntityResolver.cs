@@ -32,6 +32,7 @@ public sealed class EntityResolutionIndex
 {
     private readonly Dictionary<EntityKey, Guid> _entities = new();
     private readonly Dictionary<Guid, string> _entityNames = new();
+    private readonly Dictionary<Guid, string> _entityTypes = new();
     private readonly Dictionary<EntityKey, List<AliasCandidate>> _typedAliases = new();
     private readonly Dictionary<string, List<AliasCandidate>> _anyAliases = new(StringComparer.Ordinal);
 
@@ -39,6 +40,7 @@ public sealed class EntityResolutionIndex
     {
         _entities[new EntityKey(normalizedName, type)] = id;
         _entityNames[id] = name;
+        _entityTypes[id] = type;
     }
 
     public void AddAlias(Guid entityId, string entityName, string entityType, string normalizedAlias, string type, int priority)
@@ -67,6 +69,8 @@ public sealed class EntityResolutionIndex
         _entities.TryGetValue(new EntityKey(normalizedName, type), out id);
 
     public string GetName(Guid id) => _entityNames.TryGetValue(id, out var name) ? name : string.Empty;
+
+    public string GetType(Guid id) => _entityTypes.TryGetValue(id, out var type) ? type : string.Empty;
 
     public IReadOnlyList<AliasCandidate> GetAliases(string normalizedAlias, string type) =>
         _typedAliases.TryGetValue(new EntityKey(normalizedAlias, type), out var candidates) ? candidates : [];

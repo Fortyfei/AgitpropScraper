@@ -50,10 +50,25 @@ downloaded or fails checksum validation. To pre-seed the model directory
 checksum-matching files at that path before starting the consumer; the
 provisioner will detect and reuse them without downloading.
 
+Inputs are chunked into overlapping windows of 512 model tokens with a 64-token
+overlap. The model's absolute position embeddings cap the sequence at 512
+(`max_position_embeddings` in `config.json`), which the recognizer reads and
+enforces at construction; the published model card's 128-token limit is the
+finetuning length, and the measured quality difference between 128- and 512-token
+windows is not significant. `NLP:WindowTokens` and `NLP:WindowOverlapTokens` exist
+for that experiment only. The tokenizer is verified against the reference
+tokenizer that ships with the model: see
+[ner-evaluation.md](../ner-evaluation.md#tokenizer-and-window-verification).
+
 ## Validation
 
 `Agitprop.UnitTests/NamedEntityRecognizerTests.cs` tests wordpiece alignment,
 surface-form extraction, labels, ordering, de-duplication, and batch shape
 without loading the large model. An explicit model-backed smoke test runs the
-offline article text in `Agitprop.Sinks.Newsfeed_Test/TestData`; use this corpus
-for quality qualification against a spaCy baseline before production cutover.
+offline article text in `Agitprop.Sinks.Newsfeed_Test/TestData`.
+
+Quality is measured on an annotated corpus with `Agitprop.NerBenchmark`; see
+[ner-evaluation.md](../ner-evaluation.md) for the corpus format, annotation
+rules, authoring workflow and the current baseline. The measurement reads raw
+occurrences through the internal `AnalyzeSpans` API, so the public de-duplicated
+`NamedEntityCollection` output is unchanged.

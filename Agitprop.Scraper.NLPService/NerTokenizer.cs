@@ -97,8 +97,11 @@ internal sealed class NerTokenizer
                 AddWord(text, wordStart, offset, words);
                 wordStart = -1;
             }
-            else if (IsPunctuation(category))
+            else if (IsSeparator(rune, category))
             {
+                // The reference pre-tokenizer splits Unicode punctuation and every ASCII
+                // punctuation/symbol character into its own token (`=`, `+`, `#`, `|`), but keeps
+                // non-ASCII symbols such as `×` or `€` inside the word.
                 AddWord(text, wordStart, offset, words);
                 wordStart = -1;
                 AddWord(text, offset, offset + runeLength, words);
@@ -187,6 +190,18 @@ internal sealed class NerTokenizer
             or UnicodeCategory.Surrogate
             or UnicodeCategory.PrivateUse
             or UnicodeCategory.OtherNotAssigned;
+
+    /// <summary>
+    /// Mirrors the reference BertPreTokenizer: Unicode punctuation categories separate a word, and so
+    /// does every ASCII punctuation or symbol character. Non-ASCII symbols (`×`, `€`, `°`) stay
+    /// inside the word, exactly as the reference tokenizer behaves.
+    /// </summary>
+    private static bool IsSeparator(Rune rune, UnicodeCategory category) =>
+        IsPunctuation(category)
+        || rune.Value is (>= 0x21 and <= 0x2F)
+            or (>= 0x3A and <= 0x40)
+            or (>= 0x5B and <= 0x60)
+            or (>= 0x7B and <= 0x7E);
 
     private static bool IsPunctuation(UnicodeCategory category) =>
         category is UnicodeCategory.ConnectorPunctuation

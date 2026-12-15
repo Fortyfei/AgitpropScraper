@@ -100,7 +100,74 @@ public class NamedEntityRecognizerTests
         });
     }
 
-    private static NamedEntityRecognizer CreateRecognizer(RecordingNerModel model)
+    [Test]
+    public async Task AnalyzeSpans_KeepsRepeatedOccurrencesBeforeDeduplication()    {
+        var model = new RecordingNerModel(new Dictionary<int, int>
+        {
+            [10] = 0,
+            [13] = 0
+        });
+        using var recognizer = CreateRecognizer(model);
+
+        var spans = recognizer.AnalyzeSpans("Szeged, Budapest, Szeged");
+        var deduplicated = await recognizer.AnalyzeSingleAsync("Szeged, Budapest, Szeged");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(spans.Select(span => (span.Start, span.End, span.Text, span.Type)),
+                Is.EqualTo(new[]
+                {
+                    (0, 6, "Szeged", "LOC"),
+                    (8, 16, "Budapest", "LOC"),
+                    (18, 24, "Szeged", "LOC")
+                }));
+            Assert.That(deduplicated.All.Select(entity => entity.Name),
+                Is.EqualTo(new[] { "Szeged", "Budapest" }));
+        });
+    }
+
+    [Test]
+    public void Constructor_RejectsWindowAboveTheModelPositionLimit()
+    {
+        Assert.That(
+            () => CreateRecognizer(new RecordingNerModel(new Dictionary<int, int>()), maximumModelTokens: 600),
+            Throws.TypeOf<ArgumentOutOfRangeException>()
+                .With.Message.Contains("at most 512 positions"));
+    }
+
+    [Test]
+    public void Constructor_RejectsOverlapThatIsNotSmallerThanTheWindow()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                () => CreateRecognizer(new RecordingNerModel(new Dictionary<int, int>()), 128, 128),
+                Throws.TypeOf<ArgumentOutOfRangeException>());
+            Assert.That(
+                () => CreateRecognizer(new RecordingNerModel(new Dictionary<int, int>()), 128, -1),
+                Throws.TypeOf<ArgumentOutOfRangeException>());
+        });
+    }
+
+    [Test]
+    public async Task AnalyzeSingleAsync_SmallerWindowKeepsEntitiesThatFitInOneWindow()
+    {
+        var predictions = new Dictionary<int, int> { [10] = 0, [13] = 0 };
+        using var wide = CreateRecognizer(new RecordingNerModel(predictions));
+        using var narrow = CreateRecognizer(new RecordingNerModel(predictions), 128, 32);
+
+        var wideResult = await wide.AnalyzeSingleAsync("Szeged, Budapest");
+        var narrowResult = await narrow.AnalyzeSingleAsync("Szeged, Budapest");
+
+        Assert.That(
+            narrowResult.All.Select(entity => (entity.Name, entity.Type)),
+            Is.EqualTo(wideResult.All.Select(entity => (entity.Name, entity.Type))));
+    }
+
+    private static NamedEntityRecognizer CreateRecognizer(
+        RecordingNerModel model,
+        int maximumModelTokens = 512,
+        int chunkOverlapTokens = 64)
     {
         var tokenizer = new NerTokenizer(
             new Dictionary<string, int>(StringComparer.Ordinal)
@@ -126,7 +193,9 @@ public class NamedEntityRecognizerTests
             tokenizer,
             model,
             Labels,
-            NullLogger<NamedEntityRecognizer>.Instance);
+            NullLogger<NamedEntityRecognizer>.Instance,
+            maximumModelTokens,
+            chunkOverlapTokens);
     }
 
     private sealed class RecordingNerModel(IReadOnlyDictionary<int, int> labelByTokenId) : INerModel

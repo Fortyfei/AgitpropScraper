@@ -15,6 +15,7 @@ NLP model using ONNX Runtime.
 | [development.md](development.md) | Build, test, and local development setup. |
 | [deployment.md](deployment.md) | Aspire orchestration, Docker, CI/CD, GHCR publishing. |
 | [bring-up.md](bring-up.md) | Step-by-step checklist for the first production deployment. |
+| [ner-evaluation.md](ner-evaluation.md) | NER corpus, annotation rules, baseline and benchmark tool. |
 | [components/](components/) | Runtime and shared-library component pages. |
 
 ## Component Pages
