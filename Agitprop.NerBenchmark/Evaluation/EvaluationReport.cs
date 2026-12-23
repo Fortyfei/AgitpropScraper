@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 
 using Agitprop.NerBenchmark.Corpus;
+using Agitprop.Scraper.NLPService;
 
 namespace Agitprop.NerBenchmark.Evaluation;
 
@@ -32,7 +33,12 @@ public sealed record EvaluationReport(
     IReadOnlyList<GroupMetric> BySource,
     IReadOnlyList<ArticleEvaluation> Articles,
     IReadOnlyList<EntityError> Errors,
-    IReadOnlyList<string> Warnings);
+    IReadOnlyList<string> Warnings)
+{
+    public string? ModelSource { get; init; }
+    public string? ModelRevision { get; init; }
+    public CorpusProvenance? SourceProvenance { get; init; }
+}
 
 public static class EvaluationReportBuilder
 {
@@ -112,7 +118,16 @@ public static class EvaluationReportBuilder
             bySource,
             evaluations,
             evaluations.SelectMany(evaluation => evaluation.Errors).ToList(),
-            warnings);
+            warnings)
+        {
+            ModelSource = string.Equals(modelSha256, NerModelIdentity.ModelSha256, StringComparison.OrdinalIgnoreCase)
+                ? NerModelIdentity.Repository
+                : null,
+            ModelRevision = string.Equals(modelSha256, NerModelIdentity.ModelSha256, StringComparison.OrdinalIgnoreCase)
+                ? NerModelIdentity.Revision
+                : null,
+            SourceProvenance = document.Provenance
+        };
     }
 
     public static void WriteJson(EvaluationReport report, string path) =>
@@ -131,7 +146,18 @@ public static class EvaluationReportBuilder
         builder.AppendLine($"- Corpus created: {report.CorpusCreatedOn}");
         builder.AppendLine($"- Split: {report.Split}");
         builder.AppendLine($"- Model directory: `{report.ModelDirectory}`");
+        builder.AppendLine($"- Model source: `{report.ModelSource ?? "custom/unknown"}`");
         builder.AppendLine($"- Model sha256: `{report.ModelSha256 ?? "not hashed"}`");
+        builder.AppendLine($"- Model revision: `{report.ModelRevision ?? "custom/unknown"}`");
+        if (report.SourceProvenance is { } provenance)
+        {
+            builder.AppendLine(
+                $"- Benchmark source: [{provenance.Source}]({provenance.SourceUrl}) at `{provenance.Revision}`");
+            builder.AppendLine(
+                $"- Source split: `{provenance.Split}`; license: `{provenance.License}`; "
+                + $"SHA-256: `{provenance.SourceSha256}` ({provenance.FileCount} files)");
+        }
+
         builder.AppendLine($"- Window: {report.WindowTokens} tokens, overlap {report.WindowOverlapTokens}");
         builder.AppendLine(
             $"- Inference: {report.TotalMilliseconds:0} ms total, "

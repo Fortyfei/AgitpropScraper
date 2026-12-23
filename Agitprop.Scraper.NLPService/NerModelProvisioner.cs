@@ -3,6 +3,13 @@ using Microsoft.Extensions.Logging;
 
 namespace Agitprop.Scraper.NLPService;
 
+public static class NerModelIdentity
+{
+    public const string Repository = "https://huggingface.co/foltin/nerkor-hubert-hungarian-onnx";
+    public const string Revision = "ca25da5ba270fa7f626d2291fc9bdae452d9ef64";
+    public const string ModelSha256 = "3c8c8dd3f2d53fd7e39e331b14aeacac3fbc32f65956781c9be77662bca06b0a";
+}
+
 /// <summary>
 /// Downloads and SHA-256-verifies the pinned Hungarian NER model assets from Hugging Face on
 /// first use, so no separate provisioning script or CI step is required. Files already present
@@ -10,14 +17,14 @@ namespace Agitprop.Scraper.NLPService;
 /// </summary>
 internal static class NerModelProvisioner
 {
-    private const string Revision = "ca25da5ba270fa7f626d2291fc9bdae452d9ef64";
+    private const string Revision = NerModelIdentity.Revision;
     private const string RepositoryBaseUrl =
         $"https://huggingface.co/foltin/nerkor-hubert-hungarian-onnx/resolve/{Revision}";
 
     private static readonly IReadOnlyDictionary<string, string> AssetChecksums =
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            ["model.onnx"] = "3c8c8dd3f2d53fd7e39e331b14aeacac3fbc32f65956781c9be77662bca06b0a",
+            ["model.onnx"] = NerModelIdentity.ModelSha256,
             ["tokenizer.json"] = "464f917e97aa6f96a10af4f9f17351b4fb4ba0986270982caf864f8e50690d2d",
             ["config.json"] = "b9aaf13a05a9799bff07fb12375f331f063309c1df1ac1dd6fcba4449ac321c4",
         };

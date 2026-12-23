@@ -13,6 +13,7 @@ var rootCommand = new RootCommand("Agitprop NER corpus benchmark");
 
 rootCommand.AddCommand(CreateEvaluateCommand());
 rootCommand.AddCommand(CreateExtractCommand());
+rootCommand.AddCommand(CreateImportNerKorCommand());
 rootCommand.AddCommand(CreatePreannotateCommand());
 rootCommand.AddCommand(CreateAnnotateCommand());
 rootCommand.AddCommand(CreateModelInfoCommand());
@@ -195,6 +196,43 @@ static Command CreateExtractCommand()
         CorpusFile.Save(document, output.FullName);
         Console.WriteLine($"Wrote {document.Articles.Count} articles to {output.FullName}");
     }, fixturesOption, outputOption, versionOption);
+
+    return command;
+}
+
+static Command CreateImportNerKorCommand()
+{
+    var repositoryOption = new Option<DirectoryInfo>(
+        ["--repository-root", "-r"],
+        "Root of a local NYTK-NerKor checkout at the pinned revision.")
+    {
+        IsRequired = true
+    };
+    var splitOption = new Option<string>(["--split", "-s"], () => "test", "NYTK-NerKor split: dev or test.");
+    splitOption.FromAmong("dev", "test");
+    var outputOption = new Option<FileInfo>(["--output", "-o"], "Corpus JSON file to write.")
+    {
+        IsRequired = true
+    };
+
+    var command = new Command(
+        "import-nerkor",
+        "Imports a pinned NYTK-NerKor split from a local checkout without embedding corpus data in the repository.")
+    {
+        repositoryOption,
+        splitOption,
+        outputOption
+    };
+
+    command.SetHandler((DirectoryInfo repository, string split, FileInfo output) =>
+    {
+        var document = NerKorCorpusImporter.Import(repository.FullName, split);
+        output.Directory?.Create();
+        CorpusFile.Save(document, output.FullName);
+        Console.WriteLine(
+            $"Wrote {document.Articles.Count} articles from {document.Provenance!.FileCount} files "
+            + $"(SHA-256 {document.Provenance.SourceSha256}) to {output.FullName}");
+    }, repositoryOption, splitOption, outputOption);
 
     return command;
 }

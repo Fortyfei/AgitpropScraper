@@ -115,6 +115,44 @@ dotnet run --project Agitprop.NerBenchmark -- annotate \
 incomplete, or when stripping the markup markers does not reproduce the source
 text byte for byte.
 
+## Public benchmark: NYTK-NerKor
+
+The importer reads the official [NYTK-NerKor repository](https://github.com/nytud/NYTK-NerKor)
+from the pinned revision `7c9c5b5f1f3ec7f94e724e0b92f3afa8eb262d00` (CC BY-SA 4.0).
+It supports the official `test` and `devel` splits (`devel` is reported as benchmark `dev`).
+The corpus is licensed CC BY-SA 4.0 and requires attribution to Simon and Vádász (2021),
+“Introducing NYTK-NerKor, A Gold Standard Hungarian Named Entity Annotated Corpus”,
+[doi:10.1007/978-3-030-83527-9_19](https://doi.org/10.1007/978-3-030-83527-9_19).
+The source files are CoNLL-U Plus, and the importer locates `FORM` and `CONLL:NER` from
+`# global.columns` rather than assuming fixed column positions. IOB2 `B-`/`I-` tags become exact
+character spans; malformed rows, unsupported labels, or invalid IOB2 transitions fail the import.
+
+```bash
+git clone https://github.com/nytud/NYTK-NerKor <external-dir>/NYTK-NerKor
+git -C <external-dir>/NYTK-NerKor checkout 7c9c5b5f1f3ec7f94e724e0b92f3afa8eb262d00
+
+dotnet run --project Agitprop.NerBenchmark -- import-nerkor \
+  --repository-root <external-dir>/NYTK-NerKor --split test \
+  --output <external-dir>/nytk-nerkor-test.json
+
+dotnet run --project Agitprop.NerBenchmark -- evaluate \
+  --corpus <external-dir>/nytk-nerkor-test.json --split test \
+  --output <external-dir>/ner-reports --name nytk-nerkor
+```
+
+The JSON and Markdown evaluation reports record the corpus version and hash, source URL, pinned
+source revision, upstream split, license, aggregate source SHA-256, model source and revision
+(when the pinned model checksum matches), and model SHA-256. The aggregate source digest is computed
+in sorted relative-path order over each path, a NUL byte, the exact file bytes, and a NUL byte. The
+corpus JSON and reports may contain licensed article text; keep them outside this repository and do
+not commit them.
+
+CoNLL-U Plus stores tokens but not original inter-token whitespace. The importer therefore
+reconstructs text deterministically by joining tokens with spaces, attaching common closing
+punctuation, and respecting `Hyph:Hyph` token markers; entity offsets are exact in that text. This
+limitation must be kept in mind when interpreting or comparing model scores against benchmarks with
+original raw text.
+
 ## Evaluating
 
 ```bash

@@ -23,6 +23,18 @@ public sealed class CorpusDocument
     public string CorpusVersion { get; set; } = "";
     public string CreatedOn { get; set; } = "";
     public List<CorpusArticle> Articles { get; set; } = [];
+    public CorpusProvenance? Provenance { get; set; }
+}
+
+public sealed class CorpusProvenance
+{
+    public string Source { get; set; } = "";
+    public string SourceUrl { get; set; } = "";
+    public string Revision { get; set; } = "";
+    public string License { get; set; } = "";
+    public string Split { get; set; } = "";
+    public int FileCount { get; set; }
+    public string SourceSha256 { get; set; } = "";
 }
 
 public sealed class CorpusArticle
@@ -106,6 +118,20 @@ public static class CorpusFile
         if (document.Articles.Count == 0)
         {
             throw new CorpusValidationException($"{origin}: the corpus has no articles.");
+        }
+
+        if (document.Provenance is { } provenance
+            && (string.IsNullOrWhiteSpace(provenance.Source)
+                || string.IsNullOrWhiteSpace(provenance.SourceUrl)
+                || string.IsNullOrWhiteSpace(provenance.Revision)
+                || string.IsNullOrWhiteSpace(provenance.License)
+                || string.IsNullOrWhiteSpace(provenance.Split)
+                || provenance.FileCount < 1
+                || string.IsNullOrWhiteSpace(provenance.SourceSha256)
+                || provenance.SourceSha256.Length != 64
+                || provenance.SourceSha256.Any(character => !Uri.IsHexDigit(character))))
+        {
+            throw new CorpusValidationException($"{origin}: corpus provenance is incomplete or invalid.");
         }
 
         var ids = new HashSet<string>(StringComparer.Ordinal);
