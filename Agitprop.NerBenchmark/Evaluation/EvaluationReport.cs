@@ -45,6 +45,9 @@ public static class EvaluationReportBuilder
     /// <summary>Groups with fewer gold entities than this only get a warning, not a conclusion.</summary>
     public const int SmallSampleThreshold = 20;
 
+    /// <summary>Evaluations with fewer articles than this only get a small-sample warning at the corpus level.</summary>
+    public const int SmallArticleSampleThreshold = 20;
+
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true,
@@ -93,6 +96,13 @@ public static class EvaluationReportBuilder
         if (unassigned > 0 && split == "all")
         {
             warnings.Add($"{unassigned} article(s) have split 'unassigned' and were excluded from the run.");
+        }
+
+        if (evaluations.Count < SmallArticleSampleThreshold)
+        {
+            warnings.Add(
+                $"This evaluation includes only {evaluations.Count} article(s) (threshold {SmallArticleSampleThreshold}); "
+                + "treat its corpus-level metrics as indicative.");
         }
 
         return new EvaluationReport(

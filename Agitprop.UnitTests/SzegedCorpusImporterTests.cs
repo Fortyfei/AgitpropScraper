@@ -182,6 +182,7 @@ public class SzegedCorpusImporterTests
                 Assert.That(markdown, Does.Contain("Copyright 2006"));
                 Assert.That(markdown, Does.Contain("third-party rights"));
                 Assert.That(markdown, Does.Contain("10,529 ORG spans"));
+                Assert.That(markdown, Does.Contain("evaluation includes only 1 article"));
             });
         }
         finally
