@@ -153,6 +153,53 @@ punctuation, and respecting `Hyph:Hyph` token markers; entity offsets are exact 
 limitation must be kept in mind when interpreting or comparing model scores against benchmarks with
 original raw text.
 
+## Public benchmark: Szeged business NER
+
+The official [Hungarian Named Entity Corpora page](https://rgai.inf.u-szeged.hu/node/130) provides
+[`business_NER.zip`](https://rgai.inf.u-szeged.hu/sites/rgai.inf.u-szeged.hu/files/business_NER.zip),
+release 1.0. The verified archive SHA-256 is
+`eefbbb1835a8a1850592492b9bb3650295ffef96e9f6e9f942b60b35535e4039`; it contains
+`hun_ner_corpus.txt`, `readme.txt`, `License.txt`, and `Authors.txt`. The corpus text SHA-256 is
+`52c59f53cdce686d02075965786ea638d9a1c06e256e156f2777013015a3397c`; the license SHA-256 is
+`a332c9239e223c1fb615796489febd6ac7d0699cf4cd9a262b354d022dca4d22`. The importer reads a local
+ZIP and records all three hashes. The source text is Windows-1250; rows have exactly two
+tab-separated fields (token and tag), with blank lines separating sentences.
+
+The labels use IOB1 conventions: `I-X` can start an entity, continue one of the same type, or begin
+a different type after closing the prior span. `B-X` marks a new adjacent same-type entity. The
+importer preserves that distinction and rejects malformed rows and unsupported labels. Since the
+source does not preserve original whitespace or article boundaries, it reconstructs text and exact
+offsets deterministically; the resulting corpus is a single aggregate business-newswire document.
+
+The bundled `License.txt` is the University of Szeged Hungarian Named Entity Corpus License 1.0
+(Copyright 2006). It permits use, copying, modification and distribution subject to preserving the
+copyright notice, complete disclaimer, and the citation to Szarvas, Farkas, Felfoldi, Kocsor and
+Csirik, "Highly accurate Named Entity corpus for Hungarian" (LREC 2006). The license explicitly
+makes no warranty that use will not infringe third-party rights. The source README identifies the
+texts as short MTIEco (Magyar Tavirati Iroda Rt.) business-news articles from 2002; this historical
+business domain is not representative of modern or general-domain Hungarian; MISC labels are
+limited to proper nouns. The release README reports 10,533 ORG phrases, but the archive's IOB1 tags
+produce 10,529 ORG spans. The four unmarked boundaries cannot be inferred safely, so this known
+annotation/count discrepancy is retained as a limitation rather than guessed around. The full license text
+is retained in imported-corpus provenance and JSON/Markdown reports. Keep the downloaded archive,
+imported corpus and reports outside this repository; never commit the article text.
+
+```bash
+curl -L \
+  https://rgai.inf.u-szeged.hu/sites/rgai.inf.u-szeged.hu/files/business_NER.zip \
+  -o <external-dir>/business_NER.zip
+
+dotnet run --project Agitprop.NerBenchmark -- import-szeged \
+  --archive <external-dir>/business_NER.zip \
+  --output <external-dir>/szeged-business.json
+
+dotnet run --project Agitprop.NerBenchmark -- evaluate \
+  --corpus <external-dir>/szeged-business.json --split unassigned \
+  --output <external-dir>/ner-reports --name szeged-business
+```
+
+Szeged results remain separate from NYTK-NerKor results; do not merge their metrics.
+
 ## Evaluating
 
 ```bash

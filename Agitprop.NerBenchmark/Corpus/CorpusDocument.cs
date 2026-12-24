@@ -35,6 +35,12 @@ public sealed class CorpusProvenance
     public string Split { get; set; } = "";
     public int FileCount { get; set; }
     public string SourceSha256 { get; set; } = "";
+    public string? ArchiveSha256 { get; set; }
+    public string? LicenseFile { get; set; }
+    public string? LicenseSha256 { get; set; }
+    public string? Citation { get; set; }
+    public string? LicenseText { get; set; }
+    public string? Limitations { get; set; }
 }
 
 public sealed class CorpusArticle
@@ -129,7 +135,13 @@ public static class CorpusFile
                 || provenance.FileCount < 1
                 || string.IsNullOrWhiteSpace(provenance.SourceSha256)
                 || provenance.SourceSha256.Length != 64
-                || provenance.SourceSha256.Any(character => !Uri.IsHexDigit(character))))
+                || provenance.SourceSha256.Any(character => !Uri.IsHexDigit(character))
+                || (provenance.ArchiveSha256 is not null
+                    && (provenance.ArchiveSha256.Length != 64
+                        || provenance.ArchiveSha256.Any(character => !Uri.IsHexDigit(character))))
+                || (provenance.LicenseSha256 is not null
+                    && (provenance.LicenseSha256.Length != 64
+                        || provenance.LicenseSha256.Any(character => !Uri.IsHexDigit(character))))))
         {
             throw new CorpusValidationException($"{origin}: corpus provenance is incomplete or invalid.");
         }

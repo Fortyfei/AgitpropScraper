@@ -156,6 +156,32 @@ public static class EvaluationReportBuilder
             builder.AppendLine(
                 $"- Source split: `{provenance.Split}`; license: `{provenance.License}`; "
                 + $"SHA-256: `{provenance.SourceSha256}` ({provenance.FileCount} files)");
+            if (!string.IsNullOrWhiteSpace(provenance.ArchiveSha256))
+            {
+                builder.AppendLine($"- Archive SHA-256: `{provenance.ArchiveSha256}`");
+            }
+            if (!string.IsNullOrWhiteSpace(provenance.LicenseFile))
+            {
+                var licenseHash = string.IsNullOrWhiteSpace(provenance.LicenseSha256)
+                    ? string.Empty
+                    : $" (sha256 `{provenance.LicenseSha256}`)";
+                builder.AppendLine($"- License file: `{provenance.LicenseFile}`{licenseHash}");
+            }
+            if (!string.IsNullOrWhiteSpace(provenance.Citation))
+            {
+                builder.AppendLine($"- Citation: {provenance.Citation}");
+            }
+            if (!string.IsNullOrWhiteSpace(provenance.Limitations))
+            {
+                builder.AppendLine($"- Limitations: {provenance.Limitations}");
+            }
+            if (!string.IsNullOrWhiteSpace(provenance.LicenseText))
+            {
+                builder.AppendLine();
+                builder.AppendLine("## Required source license notice");
+                builder.AppendLine(provenance.LicenseText.TrimEnd());
+                builder.AppendLine();
+            }
         }
 
         builder.AppendLine($"- Window: {report.WindowTokens} tokens, overlap {report.WindowOverlapTokens}");

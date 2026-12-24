@@ -14,6 +14,7 @@ var rootCommand = new RootCommand("Agitprop NER corpus benchmark");
 rootCommand.AddCommand(CreateEvaluateCommand());
 rootCommand.AddCommand(CreateExtractCommand());
 rootCommand.AddCommand(CreateImportNerKorCommand());
+rootCommand.AddCommand(CreateImportSzegedCommand());
 rootCommand.AddCommand(CreatePreannotateCommand());
 rootCommand.AddCommand(CreateAnnotateCommand());
 rootCommand.AddCommand(CreateModelInfoCommand());
@@ -233,6 +234,40 @@ static Command CreateImportNerKorCommand()
             $"Wrote {document.Articles.Count} articles from {document.Provenance!.FileCount} files "
             + $"(SHA-256 {document.Provenance.SourceSha256}) to {output.FullName}");
     }, repositoryOption, splitOption, outputOption);
+
+    return command;
+}
+
+static Command CreateImportSzegedCommand()
+{
+    var archiveOption = new Option<FileInfo>(
+        ["--archive", "-a"],
+        "Path to the official Szeged business_NER.zip archive.")
+    {
+        IsRequired = true
+    };
+    var outputOption = new Option<FileInfo>(["--output", "-o"], "Corpus JSON file to write.")
+    {
+        IsRequired = true
+    };
+
+    var command = new Command(
+        "import-szeged",
+        "Imports the official Szeged business NER corpus from a local licensed archive.")
+    {
+        archiveOption,
+        outputOption
+    };
+
+    command.SetHandler((FileInfo archive, FileInfo output) =>
+    {
+        var document = SzegedCorpusImporter.Import(archive.FullName);
+        output.Directory?.Create();
+        CorpusFile.Save(document, output.FullName);
+        Console.WriteLine(
+            $"Wrote {document.Articles.Count} articles from {document.Provenance!.Source} "
+            + $"(archive SHA-256 {document.Provenance.ArchiveSha256}) to {output.FullName}");
+    }, archiveOption, outputOption);
 
     return command;
 }
