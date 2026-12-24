@@ -37,6 +37,9 @@ static Command CreateEvaluateCommand()
     var modelOption = new Option<string?>(
         ["--model-directory", "-m"],
         "Directory with model.onnx, tokenizer.json and config.json. Defaults to the service default.");
+    var manifestOption = new Option<string?>(
+        ["--manifest", "-M"],
+        "Path to a model manifest JSON file (opt-in candidate model; requires --model-directory).");
     var splitOption = new Option<string>(
         ["--split", "-s"],
         () => "all",
@@ -58,6 +61,7 @@ static Command CreateEvaluateCommand()
         corpusOption,
         outputOption,
         modelOption,
+        manifestOption,
         splitOption,
         nameOption,
         windowOption,
@@ -66,8 +70,15 @@ static Command CreateEvaluateCommand()
 
     command.SetHandler(
         async (FileInfo corpus, DirectoryInfo output, string? modelDirectory, string split, string name,
-            int? maxTokens, int? overlap) =>
+            int? maxTokens, int? overlap, string? manifestPath) =>
         {
+            if (manifestPath is not null && string.IsNullOrWhiteSpace(modelDirectory))
+            {
+                throw new InvalidOperationException(
+                    "Candidate model evaluation requires an explicit --model-directory.");
+            }
+
+            var manifest = manifestPath is null ? null : NerModelManifest.Load(manifestPath);
             var document = CorpusFile.Load(corpus.FullName);
             var articles = document.Articles
                 .Where(article => split == "all" ? article.Split != "unassigned" : article.Split == split)
@@ -81,6 +92,11 @@ static Command CreateEvaluateCommand()
             if (modelDirectory is not null)
             {
                 settings["NLP:ModelDirectory"] = modelDirectory;
+            }
+
+            if (manifestPath is not null)
+            {
+                settings["NLP:ModelManifest"] = manifestPath;
             }
 
             if (maxTokens is not null)
@@ -128,7 +144,9 @@ static Command CreateEvaluateCommand()
                 totalMilliseconds,
                 typeof(EvaluationReportBuilder).Assembly.GetName().Version?.ToString() ?? "unknown",
                 Environment.Version.ToString(),
-                DateTimeOffset.UtcNow);
+                DateTimeOffset.UtcNow,
+                manifest?.Source,
+                manifest?.Revision);
 
             Directory.CreateDirectory(output.FullName);
             var baseName = $"ner-{name}-{split}-{windowLabel}";
@@ -159,7 +177,8 @@ static Command CreateEvaluateCommand()
         splitOption,
         nameOption,
         windowOption,
-        overlapOption);
+        overlapOption,
+        manifestOption);
 
     return command;
 }

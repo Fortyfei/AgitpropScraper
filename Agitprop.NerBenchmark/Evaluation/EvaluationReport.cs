@@ -38,6 +38,7 @@ public sealed record EvaluationReport(
     public string? ModelSource { get; init; }
     public string? ModelRevision { get; init; }
     public CorpusProvenance? SourceProvenance { get; init; }
+    public bool HasModelManifest { get; init; }
 }
 
 public static class EvaluationReportBuilder
@@ -66,7 +67,9 @@ public static class EvaluationReportBuilder
         double totalMilliseconds,
         string toolVersion,
         string runtimeVersion,
-        DateTimeOffset evaluatedAt)
+        DateTimeOffset evaluatedAt,
+        string? modelSource = null,
+        string? modelRevision = null)
     {
         var warnings = new List<string>();
 
@@ -130,12 +133,15 @@ public static class EvaluationReportBuilder
             evaluations.SelectMany(evaluation => evaluation.Errors).ToList(),
             warnings)
         {
-            ModelSource = string.Equals(modelSha256, NerModelIdentity.ModelSha256, StringComparison.OrdinalIgnoreCase)
-                ? NerModelIdentity.Repository
-                : null,
-            ModelRevision = string.Equals(modelSha256, NerModelIdentity.ModelSha256, StringComparison.OrdinalIgnoreCase)
-                ? NerModelIdentity.Revision
-                : null,
+            ModelSource = modelSource
+                ?? (string.Equals(modelSha256, NerModelIdentity.ModelSha256, StringComparison.OrdinalIgnoreCase)
+                    ? NerModelIdentity.Repository
+                    : null),
+            ModelRevision = modelRevision
+                ?? (string.Equals(modelSha256, NerModelIdentity.ModelSha256, StringComparison.OrdinalIgnoreCase)
+                    ? NerModelIdentity.Revision
+                    : null),
+            HasModelManifest = modelSource is not null || modelRevision is not null,
             SourceProvenance = document.Provenance
         };
     }
@@ -283,7 +289,9 @@ public static class EvaluationReportBuilder
         builder.AppendLine("```");
         builder.AppendLine("dotnet run --project Agitprop.NerBenchmark -- evaluate \\");
         builder.AppendLine("  --corpus <corpus.json> --split " + report.Split + " \\");
-        builder.AppendLine("  --model-directory <model-dir> --output <report-dir>");
+        builder.AppendLine("  --model-directory <model-dir>"
+            + (report.HasModelManifest ? " --manifest <model-manifest.json>" : string.Empty)
+            + " --output <report-dir>");
         builder.AppendLine("```");
 
         return builder.ToString();

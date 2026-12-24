@@ -142,10 +142,10 @@ dotnet run --project Agitprop.NerBenchmark -- evaluate \
 
 The JSON and Markdown evaluation reports record the corpus version and hash, source URL, pinned
 source revision, upstream split, license, aggregate source SHA-256, model source and revision
-(when the pinned model checksum matches), and model SHA-256. The aggregate source digest is computed
-in sorted relative-path order over each path, a NUL byte, the exact file bytes, and a NUL byte. The
-corpus JSON and reports may contain licensed article text; keep them outside this repository and do
-not commit them.
+(from an explicit model manifest, or by pinned-model checksum identification), and model SHA-256.
+The aggregate source digest is computed in sorted relative-path order over each path, a NUL byte,
+the exact file bytes, and a NUL byte. The corpus JSON and reports may contain licensed article text;
+keep them outside this repository and do not commit them.
 
 CoNLL-U Plus stores tokens but not original inter-token whitespace. The importer therefore
 reconstructs text deterministically by joining tokens with spaces, attaching common closing
@@ -213,6 +213,40 @@ dotnet run --project Agitprop.NerBenchmark -- evaluate \
 
 `--max-tokens` and `--overlap` override the window for an experiment; the report
 records the effective window and the inference duration.
+
+The default remains the pinned production model. To evaluate a local candidate, pass
+both `--manifest` and an explicit `--model-directory`; manifest mode never downloads
+assets. The manifest must provide a nonempty source and revision plus SHA-256 values
+for all three local assets:
+
+```json
+{
+  "source": "https://huggingface.co/daraboscs/nerkor-hubert-hungarian-onnx-int8",
+  "revision": "d6feedb9680dcae7fc661b755ad2210054fecadf",
+  "assets": {
+    "model.onnx": "1b92282718489d4645b7445cb076358d41a1955f0347b2bd9a0fdf73385761e5",
+    "tokenizer.json": "<SHA-256 of the candidate tokenizer.json>",
+    "config.json": "<SHA-256 of the candidate config.json>"
+  }
+}
+```
+
+Replace the two tokenizer/config placeholders with the hashes of the local candidate files
+(for example, `Get-FileHash <path> -Algorithm SHA256` in PowerShell).
+Save this as `<candidate-dir>/manifest.json`, place the corresponding assets in
+`<candidate-dir>/model/`, then invoke evaluation explicitly:
+
+```bash
+dotnet run --project Agitprop.NerBenchmark -- evaluate \
+  --corpus <corpus-dir>/corpus.json --split test \
+  --model-directory <candidate-dir>/model \
+  --manifest <candidate-dir>/manifest.json \
+  --output <report-dir> --name candidate
+```
+
+Every asset must already exist locally and match its manifest hash; missing or invalid
+hashes and mismatched files fail before inference. Reports preserve the manifest source
+and revision. This opt-in benchmark mode does not change production model provisioning.
 
 The tool writes `ner-<name>-<split>.json` and `.md`. Scoring is exact
 `(start, end, type)` matching. Each non-matching span is classified once:
