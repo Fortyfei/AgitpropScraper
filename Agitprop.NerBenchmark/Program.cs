@@ -13,6 +13,8 @@ var rootCommand = new RootCommand("Agitprop NER corpus benchmark");
 
 rootCommand.AddCommand(CreateEvaluateCommand());
 rootCommand.AddCommand(CreateExtractCommand());
+rootCommand.AddCommand(CreateImportNerKorCommand());
+rootCommand.AddCommand(CreateImportSzegedCommand());
 rootCommand.AddCommand(CreatePreannotateCommand());
 rootCommand.AddCommand(CreateAnnotateCommand());
 rootCommand.AddCommand(CreateModelInfoCommand());
@@ -35,6 +37,9 @@ static Command CreateEvaluateCommand()
     var modelOption = new Option<string?>(
         ["--model-directory", "-m"],
         "Directory with model.onnx, tokenizer.json and config.json. Defaults to the service default.");
+    var manifestOption = new Option<string?>(
+        ["--manifest", "-M"],
+        "Path to a model manifest JSON file (opt-in candidate model; requires --model-directory).");
     var splitOption = new Option<string>(
         ["--split", "-s"],
         () => "all",
@@ -56,6 +61,7 @@ static Command CreateEvaluateCommand()
         corpusOption,
         outputOption,
         modelOption,
+        manifestOption,
         splitOption,
         nameOption,
         windowOption,
@@ -64,8 +70,15 @@ static Command CreateEvaluateCommand()
 
     command.SetHandler(
         async (FileInfo corpus, DirectoryInfo output, string? modelDirectory, string split, string name,
-            int? maxTokens, int? overlap) =>
+            int? maxTokens, int? overlap, string? manifestPath) =>
         {
+            if (manifestPath is not null && string.IsNullOrWhiteSpace(modelDirectory))
+            {
+                throw new InvalidOperationException(
+                    "Candidate model evaluation requires an explicit --model-directory.");
+            }
+
+            var manifest = manifestPath is null ? null : NerModelManifest.Load(manifestPath);
             var document = CorpusFile.Load(corpus.FullName);
             var articles = document.Articles
                 .Where(article => split == "all" ? article.Split != "unassigned" : article.Split == split)
@@ -79,6 +92,11 @@ static Command CreateEvaluateCommand()
             if (modelDirectory is not null)
             {
                 settings["NLP:ModelDirectory"] = modelDirectory;
+            }
+
+            if (manifestPath is not null)
+            {
+                settings["NLP:ModelManifest"] = manifestPath;
             }
 
             if (maxTokens is not null)
@@ -126,7 +144,9 @@ static Command CreateEvaluateCommand()
                 totalMilliseconds,
                 typeof(EvaluationReportBuilder).Assembly.GetName().Version?.ToString() ?? "unknown",
                 Environment.Version.ToString(),
-                DateTimeOffset.UtcNow);
+                DateTimeOffset.UtcNow,
+                manifest?.Source,
+                manifest?.Revision);
 
             Directory.CreateDirectory(output.FullName);
             var baseName = $"ner-{name}-{split}-{windowLabel}";
@@ -157,7 +177,8 @@ static Command CreateEvaluateCommand()
         splitOption,
         nameOption,
         windowOption,
-        overlapOption);
+        overlapOption,
+        manifestOption);
 
     return command;
 }
@@ -195,6 +216,77 @@ static Command CreateExtractCommand()
         CorpusFile.Save(document, output.FullName);
         Console.WriteLine($"Wrote {document.Articles.Count} articles to {output.FullName}");
     }, fixturesOption, outputOption, versionOption);
+
+    return command;
+}
+
+static Command CreateImportNerKorCommand()
+{
+    var repositoryOption = new Option<DirectoryInfo>(
+        ["--repository-root", "-r"],
+        "Root of a local NYTK-NerKor checkout at the pinned revision.")
+    {
+        IsRequired = true
+    };
+    var splitOption = new Option<string>(["--split", "-s"], () => "test", "NYTK-NerKor split: dev or test.");
+    splitOption.FromAmong("dev", "test");
+    var outputOption = new Option<FileInfo>(["--output", "-o"], "Corpus JSON file to write.")
+    {
+        IsRequired = true
+    };
+
+    var command = new Command(
+        "import-nerkor",
+        "Imports a pinned NYTK-NerKor split from a local checkout without embedding corpus data in the repository.")
+    {
+        repositoryOption,
+        splitOption,
+        outputOption
+    };
+
+    command.SetHandler((DirectoryInfo repository, string split, FileInfo output) =>
+    {
+        var document = NerKorCorpusImporter.Import(repository.FullName, split);
+        output.Directory?.Create();
+        CorpusFile.Save(document, output.FullName);
+        Console.WriteLine(
+            $"Wrote {document.Articles.Count} articles from {document.Provenance!.FileCount} files "
+            + $"(SHA-256 {document.Provenance.SourceSha256}) to {output.FullName}");
+    }, repositoryOption, splitOption, outputOption);
+
+    return command;
+}
+
+static Command CreateImportSzegedCommand()
+{
+    var archiveOption = new Option<FileInfo>(
+        ["--archive", "-a"],
+        "Path to the official Szeged business_NER.zip archive.")
+    {
+        IsRequired = true
+    };
+    var outputOption = new Option<FileInfo>(["--output", "-o"], "Corpus JSON file to write.")
+    {
+        IsRequired = true
+    };
+
+    var command = new Command(
+        "import-szeged",
+        "Imports the official Szeged business NER corpus from a local licensed archive.")
+    {
+        archiveOption,
+        outputOption
+    };
+
+    command.SetHandler((FileInfo archive, FileInfo output) =>
+    {
+        var document = SzegedCorpusImporter.Import(archive.FullName);
+        output.Directory?.Create();
+        CorpusFile.Save(document, output.FullName);
+        Console.WriteLine(
+            $"Wrote {document.Articles.Count} articles from {document.Provenance!.Source} "
+            + $"(archive SHA-256 {document.Provenance.ArchiveSha256}) to {output.FullName}");
+    }, archiveOption, outputOption);
 
     return command;
 }

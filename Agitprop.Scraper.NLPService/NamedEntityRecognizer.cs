@@ -38,7 +38,16 @@ public sealed class NamedEntityRecognizer : INamedEntityRecognizer, IDisposable
         var tokenizerPath = Path.Combine(modelDirectory, "tokenizer.json");
         var configPath = Path.Combine(modelDirectory, "config.json");
 
-        NerModelProvisioner.EnsureAssets(modelDirectory, _logger);
+        var manifestPath = configuration["NLP:ModelManifest"];
+        if (string.IsNullOrWhiteSpace(manifestPath))
+        {
+            NerModelProvisioner.EnsureAssets(modelDirectory, _logger);
+        }
+        else
+        {
+            var manifest = NerModelManifest.Load(manifestPath);
+            NerModelProvisioner.EnsureLocalAssets(modelDirectory, manifest, _logger);
+        }
 
         _tokenizer = NerTokenizer.Load(tokenizerPath);
         var (labels, maxPositions) = LoadModelConfig(configPath);

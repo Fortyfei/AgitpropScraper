@@ -115,6 +115,91 @@ dotnet run --project Agitprop.NerBenchmark -- annotate \
 incomplete, or when stripping the markup markers does not reproduce the source
 text byte for byte.
 
+## Public benchmark: NYTK-NerKor
+
+The importer reads the official [NYTK-NerKor repository](https://github.com/nytud/NYTK-NerKor)
+from the pinned revision `7c9c5b5f1f3ec7f94e724e0b92f3afa8eb262d00` (CC BY-SA 4.0).
+It supports the official `test` and `devel` splits (`devel` is reported as benchmark `dev`).
+The corpus is licensed CC BY-SA 4.0 and requires attribution to Simon and Vádász (2021),
+“Introducing NYTK-NerKor, A Gold Standard Hungarian Named Entity Annotated Corpus”,
+[doi:10.1007/978-3-030-83527-9_19](https://doi.org/10.1007/978-3-030-83527-9_19).
+The source files are CoNLL-U Plus, and the importer locates `FORM` and `CONLL:NER` from
+`# global.columns` rather than assuming fixed column positions. IOB2 `B-`/`I-` tags become exact
+character spans; malformed rows, unsupported labels, or invalid IOB2 transitions fail the import.
+
+```bash
+git clone https://github.com/nytud/NYTK-NerKor <external-dir>/NYTK-NerKor
+git -C <external-dir>/NYTK-NerKor checkout 7c9c5b5f1f3ec7f94e724e0b92f3afa8eb262d00
+
+dotnet run --project Agitprop.NerBenchmark -- import-nerkor \
+  --repository-root <external-dir>/NYTK-NerKor --split test \
+  --output <external-dir>/nytk-nerkor-test.json
+
+dotnet run --project Agitprop.NerBenchmark -- evaluate \
+  --corpus <external-dir>/nytk-nerkor-test.json --split test \
+  --output <external-dir>/ner-reports --name nytk-nerkor
+```
+
+The JSON and Markdown evaluation reports record the corpus version and hash, source URL, pinned
+source revision, upstream split, license, aggregate source SHA-256, model source and revision
+(from an explicit model manifest, or by pinned-model checksum identification), and model SHA-256.
+The aggregate source digest is computed in sorted relative-path order over each path, a NUL byte,
+the exact file bytes, and a NUL byte. The corpus JSON and reports may contain licensed article text;
+keep them outside this repository and do not commit them.
+
+CoNLL-U Plus stores tokens but not original inter-token whitespace. The importer therefore
+reconstructs text deterministically by joining tokens with spaces, attaching common closing
+punctuation, and respecting `Hyph:Hyph` token markers; entity offsets are exact in that text. This
+limitation must be kept in mind when interpreting or comparing model scores against benchmarks with
+original raw text.
+
+## Public benchmark: Szeged business NER
+
+The official [Hungarian Named Entity Corpora page](https://rgai.inf.u-szeged.hu/node/130) provides
+[`business_NER.zip`](https://rgai.inf.u-szeged.hu/sites/rgai.inf.u-szeged.hu/files/business_NER.zip),
+release 1.0. The verified archive SHA-256 is
+`eefbbb1835a8a1850592492b9bb3650295ffef96e9f6e9f942b60b35535e4039`; it contains
+`hun_ner_corpus.txt`, `readme.txt`, `License.txt`, and `Authors.txt`. The corpus text SHA-256 is
+`52c59f53cdce686d02075965786ea638d9a1c06e256e156f2777013015a3397c`; the license SHA-256 is
+`a332c9239e223c1fb615796489febd6ac7d0699cf4cd9a262b354d022dca4d22`. The importer reads a local
+ZIP and records all three hashes. The source text is Windows-1250; rows have exactly two
+tab-separated fields (token and tag), with blank lines separating sentences.
+
+The labels use IOB1 conventions: `I-X` can start an entity, continue one of the same type, or begin
+a different type after closing the prior span. `B-X` marks a new adjacent same-type entity. The
+importer preserves that distinction and rejects malformed rows and unsupported labels. Since the
+source does not preserve original whitespace or article boundaries, it reconstructs text and exact
+offsets deterministically; the resulting corpus is a single aggregate business-newswire document.
+
+The bundled `License.txt` is the University of Szeged Hungarian Named Entity Corpus License 1.0
+(Copyright 2006). It permits use, copying, modification and distribution subject to preserving the
+copyright notice, complete disclaimer, and the citation to Szarvas, Farkas, Felfoldi, Kocsor and
+Csirik, "Highly accurate Named Entity corpus for Hungarian" (LREC 2006). The license explicitly
+makes no warranty that use will not infringe third-party rights. The source README identifies the
+texts as short MTIEco (Magyar Tavirati Iroda Rt.) business-news articles from 2002; this historical
+business domain is not representative of modern or general-domain Hungarian; MISC labels are
+limited to proper nouns. The release README reports 10,533 ORG phrases, but the archive's IOB1 tags
+produce 10,529 ORG spans. The four unmarked boundaries cannot be inferred safely, so this known
+annotation/count discrepancy is retained as a limitation rather than guessed around. The full license text
+is retained in imported-corpus provenance and JSON/Markdown reports. Keep the downloaded archive,
+imported corpus and reports outside this repository; never commit the article text.
+
+```bash
+curl -L \
+  https://rgai.inf.u-szeged.hu/sites/rgai.inf.u-szeged.hu/files/business_NER.zip \
+  -o <external-dir>/business_NER.zip
+
+dotnet run --project Agitprop.NerBenchmark -- import-szeged \
+  --archive <external-dir>/business_NER.zip \
+  --output <external-dir>/szeged-business.json
+
+dotnet run --project Agitprop.NerBenchmark -- evaluate \
+  --corpus <external-dir>/szeged-business.json --split unassigned \
+  --output <external-dir>/ner-reports --name szeged-business
+```
+
+Szeged results remain separate from NYTK-NerKor results; do not merge their metrics.
+
 ## Evaluating
 
 ```bash
@@ -128,6 +213,40 @@ dotnet run --project Agitprop.NerBenchmark -- evaluate \
 
 `--max-tokens` and `--overlap` override the window for an experiment; the report
 records the effective window and the inference duration.
+
+The default remains the pinned production model. To evaluate a local candidate, pass
+both `--manifest` and an explicit `--model-directory`; manifest mode never downloads
+assets. The manifest must provide a nonempty source and revision plus SHA-256 values
+for all three local assets:
+
+```json
+{
+  "source": "https://huggingface.co/daraboscs/nerkor-hubert-hungarian-onnx-int8",
+  "revision": "d6feedb9680dcae7fc661b755ad2210054fecadf",
+  "assets": {
+    "model.onnx": "1b92282718489d4645b7445cb076358d41a1955f0347b2bd9a0fdf73385761e5",
+    "tokenizer.json": "<SHA-256 of the candidate tokenizer.json>",
+    "config.json": "<SHA-256 of the candidate config.json>"
+  }
+}
+```
+
+Replace the two tokenizer/config placeholders with the hashes of the local candidate files
+(for example, `Get-FileHash <path> -Algorithm SHA256` in PowerShell).
+Save this as `<candidate-dir>/manifest.json`, place the corresponding assets in
+`<candidate-dir>/model/`, then invoke evaluation explicitly:
+
+```bash
+dotnet run --project Agitprop.NerBenchmark -- evaluate \
+  --corpus <corpus-dir>/corpus.json --split test \
+  --model-directory <candidate-dir>/model \
+  --manifest <candidate-dir>/manifest.json \
+  --output <report-dir> --name candidate
+```
+
+Every asset must already exist locally and match its manifest hash; missing or invalid
+hashes and mismatched files fail before inference. Reports preserve the manifest source
+and revision. This opt-in benchmark mode does not change production model provisioning.
 
 The tool writes `ner-<name>-<split>.json` and `.md`. Scoring is exact
 `(start, end, type)` matching. Each non-matching span is classified once:

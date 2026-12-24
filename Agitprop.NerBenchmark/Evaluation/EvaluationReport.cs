@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 
 using Agitprop.NerBenchmark.Corpus;
+using Agitprop.Scraper.NLPService;
 
 namespace Agitprop.NerBenchmark.Evaluation;
 
@@ -32,12 +33,21 @@ public sealed record EvaluationReport(
     IReadOnlyList<GroupMetric> BySource,
     IReadOnlyList<ArticleEvaluation> Articles,
     IReadOnlyList<EntityError> Errors,
-    IReadOnlyList<string> Warnings);
+    IReadOnlyList<string> Warnings)
+{
+    public string? ModelSource { get; init; }
+    public string? ModelRevision { get; init; }
+    public CorpusProvenance? SourceProvenance { get; init; }
+    public bool HasModelManifest { get; init; }
+}
 
 public static class EvaluationReportBuilder
 {
     /// <summary>Groups with fewer gold entities than this only get a warning, not a conclusion.</summary>
     public const int SmallSampleThreshold = 20;
+
+    /// <summary>Evaluations with fewer articles than this only get a small-sample warning at the corpus level.</summary>
+    public const int SmallArticleSampleThreshold = 20;
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -57,7 +67,9 @@ public static class EvaluationReportBuilder
         double totalMilliseconds,
         string toolVersion,
         string runtimeVersion,
-        DateTimeOffset evaluatedAt)
+        DateTimeOffset evaluatedAt,
+        string? modelSource = null,
+        string? modelRevision = null)
     {
         var warnings = new List<string>();
 
@@ -89,6 +101,13 @@ public static class EvaluationReportBuilder
             warnings.Add($"{unassigned} article(s) have split 'unassigned' and were excluded from the run.");
         }
 
+        if (evaluations.Count < SmallArticleSampleThreshold)
+        {
+            warnings.Add(
+                $"This evaluation includes only {evaluations.Count} article(s) (threshold {SmallArticleSampleThreshold}); "
+                + "treat its corpus-level metrics as indicative.");
+        }
+
         return new EvaluationReport(
             corpusPath,
             document.CorpusVersion,
@@ -112,7 +131,19 @@ public static class EvaluationReportBuilder
             bySource,
             evaluations,
             evaluations.SelectMany(evaluation => evaluation.Errors).ToList(),
-            warnings);
+            warnings)
+        {
+            ModelSource = modelSource
+                ?? (string.Equals(modelSha256, NerModelIdentity.ModelSha256, StringComparison.OrdinalIgnoreCase)
+                    ? NerModelIdentity.Repository
+                    : null),
+            ModelRevision = modelRevision
+                ?? (string.Equals(modelSha256, NerModelIdentity.ModelSha256, StringComparison.OrdinalIgnoreCase)
+                    ? NerModelIdentity.Revision
+                    : null),
+            HasModelManifest = modelSource is not null || modelRevision is not null,
+            SourceProvenance = document.Provenance
+        };
     }
 
     public static void WriteJson(EvaluationReport report, string path) =>
@@ -131,7 +162,44 @@ public static class EvaluationReportBuilder
         builder.AppendLine($"- Corpus created: {report.CorpusCreatedOn}");
         builder.AppendLine($"- Split: {report.Split}");
         builder.AppendLine($"- Model directory: `{report.ModelDirectory}`");
+        builder.AppendLine($"- Model source: `{report.ModelSource ?? "custom/unknown"}`");
         builder.AppendLine($"- Model sha256: `{report.ModelSha256 ?? "not hashed"}`");
+        builder.AppendLine($"- Model revision: `{report.ModelRevision ?? "custom/unknown"}`");
+        if (report.SourceProvenance is { } provenance)
+        {
+            builder.AppendLine(
+                $"- Benchmark source: [{provenance.Source}]({provenance.SourceUrl}) at `{provenance.Revision}`");
+            builder.AppendLine(
+                $"- Source split: `{provenance.Split}`; license: `{provenance.License}`; "
+                + $"SHA-256: `{provenance.SourceSha256}` ({provenance.FileCount} files)");
+            if (!string.IsNullOrWhiteSpace(provenance.ArchiveSha256))
+            {
+                builder.AppendLine($"- Archive SHA-256: `{provenance.ArchiveSha256}`");
+            }
+            if (!string.IsNullOrWhiteSpace(provenance.LicenseFile))
+            {
+                var licenseHash = string.IsNullOrWhiteSpace(provenance.LicenseSha256)
+                    ? string.Empty
+                    : $" (sha256 `{provenance.LicenseSha256}`)";
+                builder.AppendLine($"- License file: `{provenance.LicenseFile}`{licenseHash}");
+            }
+            if (!string.IsNullOrWhiteSpace(provenance.Citation))
+            {
+                builder.AppendLine($"- Citation: {provenance.Citation}");
+            }
+            if (!string.IsNullOrWhiteSpace(provenance.Limitations))
+            {
+                builder.AppendLine($"- Limitations: {provenance.Limitations}");
+            }
+            if (!string.IsNullOrWhiteSpace(provenance.LicenseText))
+            {
+                builder.AppendLine();
+                builder.AppendLine("## Required source license notice");
+                builder.AppendLine(provenance.LicenseText.TrimEnd());
+                builder.AppendLine();
+            }
+        }
+
         builder.AppendLine($"- Window: {report.WindowTokens} tokens, overlap {report.WindowOverlapTokens}");
         builder.AppendLine(
             $"- Inference: {report.TotalMilliseconds:0} ms total, "
@@ -221,7 +289,9 @@ public static class EvaluationReportBuilder
         builder.AppendLine("```");
         builder.AppendLine("dotnet run --project Agitprop.NerBenchmark -- evaluate \\");
         builder.AppendLine("  --corpus <corpus.json> --split " + report.Split + " \\");
-        builder.AppendLine("  --model-directory <model-dir> --output <report-dir>");
+        builder.AppendLine("  --model-directory <model-dir>"
+            + (report.HasModelManifest ? " --manifest <model-manifest.json>" : string.Empty)
+            + " --output <report-dir>");
         builder.AppendLine("```");
 
         return builder.ToString();
